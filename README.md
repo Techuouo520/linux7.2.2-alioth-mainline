@@ -13,12 +13,12 @@ https://www.kernel.org
 
 | 子系统 | 实现内容 | 说明 |
 |---|---|---|
-| 平台 / SoC | `sm8250-xiaomi-alioth.dts`、PM8150 / PM8150B / PM8150L / PM8008 | 内置 PM8xxx RTC；支持 ABL `reboot bootloader` |
-| 显示面板 | `panel-samsung-ams667xx01`、`dispcc-sm8250` 时钟修复 | FHD+ 120Hz DSC Command Mode；32ms LP 背光合并 |
+| 平台 / SoC | `sm8250-xiaomi-alioth.dts`、PM8150 / PM8150B / PM8150L / PM8008、`dmi_dt` | 内置 PM8xxx RTC；支持 ABL `reboot bootloader`；DT 合成 SMBIOS 3.3.0（LPDDR5/DMI） |
+| 显示面板 | `panel-samsung-ams667xx01`、`dispcc-sm8250`、`msm_dsi` | FHD+ 120Hz DSC Command Mode；同步高速背光与命令模式忙等防闪屏 |
 | GPU | Adreno 650、LPDDR5 `gfx-mem` DDR 带宽投票 | 需要用户态 / initramfs 提供 `a650` 固件 |
-| 触控 | `ft8756`（Focaltech FT8756 SPI） | 模块化编译（`m`） |
-| 音频 | SM8250 ASoC、Q6AFE Tertiary TDM RX、双 CS35L41 功放 | 新增 `CAL_DATA` 控件恢复出厂功放校准 |
-| 充电与电量计 | `qcom_pm8150b_charger`（SMB5）、`qcom_fg` | Type-C/PD 电流上限回退（2A）；APSD 重试限次 |
+| 触控与震动 | `ft8756`（SPI 触控）、`aw8697`（I2C11 X 轴线性马达） | 模块化编译（`m`）；`aw8697` 原生支持 `EV_FF`/`FF_RUMBLE` |
+| 音频 | SM8250 ASoC、双 CS35L41 功放、WCD9380 SoundWire、`q6asm-dai`、`cs_dsp` | 扬声器 + 内置立体声麦 + USB-C 模拟耳机；修复 24-bit `S32_LE` 对齐与不兼容系数块保护 |
+| 充电与电量计 | `qcom_pm8150b_charger`（SMB5 内置）、`qcom_fg` | 5V/3A 与 9V/3A USB-PD、3.5A FCC、4.46V FV 与硬件热限流保护 |
 | 无线与外设 | QCA6390 Wi-Fi（`ath11k_pci`）与蓝牙、USB-C（`fsa4480`）、NFC（`pn553`）、红外 LED | 需要对应设备固件 |
 | 摄像头 | DTS 启用 IMX355；`camss` 跳过已禁用远端节点 | IMX582 / S5K5E9 默认禁用 |
 

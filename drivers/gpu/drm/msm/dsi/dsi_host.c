@@ -8,6 +8,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/err.h>
 #include <linux/interrupt.h>
+#include <linux/iopoll.h>
 #include <linux/mfd/syscon.h>
 #include <linux/of.h>
 #include <linux/of_graph.h>
@@ -1211,6 +1212,25 @@ static void dsi_wait4video_done(struct msm_dsi_host *msm_host)
 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_VIDEO_DONE, 0);
 }
 
+static void dsi_wait4cmd_mdp_idle(struct msm_dsi_host *msm_host)
+{
+	u32 status;
+	int ret;
+
+	if ((msm_host->mode_flags & MIPI_DSI_MODE_VIDEO) ||
+	    !msm_host->power_on || !msm_host->enabled)
+		return;
+
+	ret = readl_poll_timeout(msm_host->ctrl_base + REG_DSI_STATUS0, status,
+				 !(status & (DSI_STATUS0_CMD_MODE_MDP_BUSY |
+					     DSI_STATUS0_CMD_MODE_DMA_BUSY)),
+				 100, 50000);
+	if (ret)
+		DRM_DEV_ERROR_RATELIMITED(&msm_host->pdev->dev,
+					  "wait for cmd mdp idle timed out: 0x%x\n",
+					  status);
+}
+
 static void dsi_wait4video_eng_busy(struct msm_dsi_host *msm_host)
 {
 	u32 data;
@@ -1451,6 +1471,7 @@ static int dsi_cmd_dma_tx(struct msm_dsi_host *msm_host, int len)
 	reinit_completion(&msm_host->dma_comp);
 
 	dsi_wait4video_eng_busy(msm_host);
+	dsi_wait4cmd_mdp_idle(msm_host);
 
 	triggered = msm_dsi_manager_cmd_xfer_trigger(
 						msm_host->id, dma_base, len);
@@ -2170,19 +2191,26 @@ int msm_dsi_host_xfer_prepare(struct mipi_dsi_host *host,
 	 * mdp clock need to be enabled to receive dsi interrupt
 	 */
 	pm_runtime_get_sync(&msm_host->pdev->dev);
-	cfg_hnd->ops->link_clk_set_rate(msm_host);
+	// Avoid reprogramming active DSI link clocks during live command-mode frames
+	if (!msm_host->enabled)
+		cfg_hnd->ops->link_clk_set_rate(msm_host);
 	cfg_hnd->ops->link_clk_enable(msm_host);
 
 	/* TODO: vote for bus bandwidth */
+
+	dsi_wait4cmd_mdp_idle(msm_host);
 
 	if (!(msg->flags & MIPI_DSI_MSG_USE_LPM))
 		dsi_set_tx_power_mode(0, msm_host);
 
 	msm_host->dma_cmd_ctrl_restore = dsi_read(msm_host, REG_DSI_CTRL);
-	dsi_write(msm_host, REG_DSI_CTRL,
-		msm_host->dma_cmd_ctrl_restore |
-		DSI_CTRL_CMD_MODE_EN |
-		DSI_CTRL_ENABLE);
+	if ((msm_host->dma_cmd_ctrl_restore &
+	     (DSI_CTRL_CMD_MODE_EN | DSI_CTRL_ENABLE)) !=
+	    (DSI_CTRL_CMD_MODE_EN | DSI_CTRL_ENABLE))
+		dsi_write(msm_host, REG_DSI_CTRL,
+			  msm_host->dma_cmd_ctrl_restore |
+			  DSI_CTRL_CMD_MODE_EN |
+			  DSI_CTRL_ENABLE);
 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_CMD_DMA_DONE, 1);
 
 	return 0;
@@ -2195,10 +2223,15 @@ void msm_dsi_host_xfer_restore(struct mipi_dsi_host *host,
 	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
 
 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_CMD_DMA_DONE, 0);
-	dsi_write(msm_host, REG_DSI_CTRL, msm_host->dma_cmd_ctrl_restore);
+	if ((msm_host->dma_cmd_ctrl_restore &
+	     (DSI_CTRL_CMD_MODE_EN | DSI_CTRL_ENABLE)) !=
+	    (DSI_CTRL_CMD_MODE_EN | DSI_CTRL_ENABLE))
+		dsi_write(msm_host, REG_DSI_CTRL, msm_host->dma_cmd_ctrl_restore);
 
-	if (!(msg->flags & MIPI_DSI_MSG_USE_LPM))
+	if (!(msg->flags & MIPI_DSI_MSG_USE_LPM)) {
+		dsi_wait4cmd_mdp_idle(msm_host);
 		dsi_set_tx_power_mode(1, msm_host);
+	}
 
 	/* TODO: unvote for bus bandwidth */
 

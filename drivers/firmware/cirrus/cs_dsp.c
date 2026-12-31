@@ -2354,15 +2354,28 @@ static int cs_dsp_load_coeff(struct cs_dsp *dsp, const struct firmware *firmware
 			alg_region = cs_dsp_find_alg_region(dsp, type,
 							    le32_to_cpu(blk->id));
 			if (alg_region) {
-				if (version != alg_region->ver)
+				if (version != alg_region->ver) {
+					if ((version & 0xFFFF00) !=
+					    (alg_region->ver & 0xFFFF00)) {
+						cs_dsp_warn(dsp,
+							    "Skipping incompatible algorithm coefficient version %d.%d.%d (expected %d.%d.%d)\n",
+							    (version >> 16) & 0xFF,
+							    (version >> 8) & 0xFF,
+							    version & 0xFF,
+							    (alg_region->ver >> 16) & 0xFF,
+							    (alg_region->ver >> 8) & 0xFF,
+							    alg_region->ver & 0xFF);
+						break;
+					}
 					cs_dsp_warn(dsp,
 						    "Algorithm coefficient version %d.%d.%d but expected %d.%d.%d\n",
-						   (version >> 16) & 0xFF,
-						   (version >> 8) & 0xFF,
-						   version & 0xFF,
-						   (alg_region->ver >> 16) & 0xFF,
-						   (alg_region->ver >> 8) & 0xFF,
-						   alg_region->ver & 0xFF);
+						    (version >> 16) & 0xFF,
+						    (version >> 8) & 0xFF,
+						    version & 0xFF,
+						    (alg_region->ver >> 16) & 0xFF,
+						    (alg_region->ver >> 8) & 0xFF,
+						    alg_region->ver & 0xFF);
+				}
 
 				reg = alg_region->base;
 				reg = dsp->ops->region_to_reg(mem, reg);

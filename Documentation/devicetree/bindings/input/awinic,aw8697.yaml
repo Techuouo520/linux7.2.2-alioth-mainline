@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/input/awinic,aw8697.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Awinic AW8697 / AW8695 LRA Haptic IC
+
+maintainers:
+  - Techuouo520 <techuouo@qq.com>
+
+properties:
+  compatible:
+    const: awinic,aw8697
+
+  reg:
+    maxItems: 1
+
+  reset-gpios:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - reset-gpios
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        haptics@5a {
+            compatible = "awinic,aw8697";
+            reg = <0x5a>;
+            interrupt-parent = <&tlmm>;
+            interrupts = <129 IRQ_TYPE_EDGE_FALLING>;
+            reset-gpios = <&tlmm 130 GPIO_ACTIVE_LOW>;
+        };
+    };

@@ -3,9 +3,9 @@
 
 #include <linux/backlight.h>
 #include <linux/delay.h>
-#include <linux/devm-helpers.h>
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/regulator/consumer.h>
 
@@ -25,7 +25,8 @@ struct ams667xx01 {
 	const struct panel_desc *desc;
 	struct regulator_bulk_data supplies[2];
 	struct gpio_desc *reset_gpio;
-	struct delayed_work bl_work;
+	// Protects bl_ready and mode_flags during backlight writes
+	struct mutex bl_lock;
 	bool bl_ready;
 };
 
@@ -328,7 +329,9 @@ static int ams667xx01_enable(struct drm_panel *panel)
 
 	msleep(28);
 
-	WRITE_ONCE(ctx->bl_ready, true);
+	mutex_lock(&ctx->bl_lock);
+	ctx->bl_ready = true;
+	mutex_unlock(&ctx->bl_lock);
 
 	return ret;
 }
@@ -341,8 +344,9 @@ static int ams667xx01_disable(struct drm_panel *panel)
 
 	int ret;
 
-	WRITE_ONCE(ctx->bl_ready, false);
-	cancel_delayed_work_sync(&ctx->bl_work);
+	mutex_lock(&ctx->bl_lock);
+	ctx->bl_ready = false;
+	mutex_unlock(&ctx->bl_lock);
 
 	ret = mipi_dsi_dcs_set_display_off(dsi);
 	if (ret < 0)
@@ -408,29 +412,29 @@ static const struct drm_panel_funcs ams667xx01_panel_funcs = {
 	.get_modes = ams667xx01_get_modes,
 };
 
-static void ams667xx01_bl_work(struct work_struct *work)
-{
-	struct ams667xx01 *ctx = container_of(to_delayed_work(work), struct ams667xx01, bl_work);
-	u16 brightness = backlight_get_brightness(ctx->panel.backlight);
-	int ret;
-
-	if (!READ_ONCE(ctx->bl_ready))
-		return;
-
-	ret = mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, brightness);
-	if (ret < 0)
-		dev_err_ratelimited(&ctx->dsi->dev, "failed to set brightness: %d\n", ret);
-}
-
 static int ams667xx01_bl_update_status(struct backlight_device *bl)
 {
 	struct ams667xx01 *ctx = bl_get_data(bl);
+	struct mipi_dsi_device *dsi = ctx->dsi;
+	u16 brightness = backlight_get_brightness(bl);
+	int ret;
 
-	/* Coalesce brightness bursts (GNOME fades) into one LP DCS write per 32 ms */
-	if (!delayed_work_pending(&ctx->bl_work))
-		schedule_delayed_work(&ctx->bl_work, msecs_to_jiffies(32));
+	mutex_lock(&ctx->bl_lock);
+	if (!ctx->bl_ready) {
+		mutex_unlock(&ctx->bl_lock);
+		return 0;
+	}
 
-	return 0;
+	// Send 0x51 in HS mode to avoid 120Hz command-mode LPM FIFO/timeout errors
+	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+	ret = mipi_dsi_dcs_set_display_brightness_large(dsi, brightness);
+	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+	mutex_unlock(&ctx->bl_lock);
+
+	if (ret < 0)
+		dev_err_ratelimited(&dsi->dev, "failed to set brightness: %d\n", ret);
+
+	return ret;
 }
 
 static const struct backlight_ops ams667xx01_bl_ops = {
@@ -484,7 +488,7 @@ static int ams667xx01_probe(struct mipi_dsi_device *dsi)
 
 	ctx->panel.prepare_prev_first = true;
 
-	ret = devm_delayed_work_autocancel(dev, &ctx->bl_work, ams667xx01_bl_work);
+	ret = devm_mutex_init(dev, &ctx->bl_lock);
 	if (ret)
 		return ret;
 

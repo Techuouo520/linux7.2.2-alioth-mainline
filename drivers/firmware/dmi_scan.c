@@ -13,6 +13,7 @@
 #include <linux/random.h>
 #include <asm/dmi.h>
 #include <linux/unaligned.h>
+#include "dmi_dt.h"
 
 #ifndef SMBIOS_ENTRY_POINT_SCAN_START
 #define SMBIOS_ENTRY_POINT_SCAN_START 0xF0000
@@ -149,12 +150,19 @@ static void dmi_decode_table(u8 *buf,
 }
 
 static phys_addr_t dmi_base;
+static u8 *dmi_local_table;
 
 static int __init dmi_walk_early(void (*decode)(const struct dmi_header *,
 		void *))
 {
 	u8 *buf;
 	u32 orig_dmi_len = dmi_len;
+
+	if (dmi_local_table) {
+		dmi_decode_table(dmi_local_table, decode, NULL);
+		add_device_randomness(dmi_local_table, dmi_len);
+		return 0;
+	}
 
 	buf = dmi_early_remap(dmi_base, orig_dmi_len);
 	if (buf == NULL)
@@ -761,6 +769,13 @@ static void __init dmi_scan_machine(void)
 		}
 		dmi_early_unmap(p, 0x10000);
 	}
+	if (!dmi_dt_build((u8 *)buf, sizeof(buf), &dmi_local_table)) {
+		if (!dmi_smbios3_present(buf)) {
+			dmi_available = 1;
+			return;
+		}
+		dmi_local_table = NULL;
+	}
  error:
 	pr_info("not present or invalid.\n");
 }
@@ -790,9 +805,13 @@ static int __init dmi_init(void)
 	if (!tables_kobj)
 		goto err;
 
-	dmi_table = dmi_remap(dmi_base, dmi_len);
-	if (!dmi_table)
-		goto err_tables;
+	if (dmi_local_table) {
+		dmi_table = dmi_local_table;
+	} else {
+		dmi_table = dmi_remap(dmi_base, dmi_len);
+		if (!dmi_table)
+			goto err_tables;
+	}
 
 	bin_attr_smbios_entry_point.size = smbios_entry_point_size;
 	bin_attr_smbios_entry_point.private = smbios_entry_point;
@@ -809,7 +828,8 @@ static int __init dmi_init(void)
 	sysfs_remove_bin_file(tables_kobj,
 			      &bin_attr_smbios_entry_point);
  err_unmap:
-	dmi_unmap(dmi_table);
+	if (!dmi_local_table)
+		dmi_unmap(dmi_table);
  err_tables:
 	kobject_del(tables_kobj);
 	kobject_put(tables_kobj);
@@ -1124,6 +1144,11 @@ int dmi_walk(void (*decode)(const struct dmi_header *, void *),
 
 	if (!dmi_available)
 		return -ENXIO;
+
+	if (dmi_local_table) {
+		dmi_decode_table(dmi_local_table, decode, private_data);
+		return 0;
+	}
 
 	buf = dmi_remap(dmi_base, dmi_len);
 	if (buf == NULL)
